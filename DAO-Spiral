@@ -1,0 +1,359 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, asdict
+from typing import Dict, Any, List
+import math
+
+
+# ============================================================
+# 8888FIRST — EMERGENTE GEGENLAEUFIGE EPSILON-BIFURKATION
+# ------------------------------------------------------------
+# Keine harte Invariante.
+# Keine aeussere X-Inversion.
+# Keine Mitte als gesetzter Befehl.
+#
+# Die Mitte entsteht aus der Relation:
+#
+#   S_minus = 6 - (R + epsilon)
+#   S_plus  = 6 + (R - epsilon)
+#
+# Dadurch ergibt sich emergent:
+#
+#   M = (S_minus + S_plus) / 2 = 6 - epsilon
+#
+# Eine Bahn darf 6 erreichen.
+# Am inneren Turn MUSS die obere Bahn 6 erreichen:
+#
+#   R = epsilon
+#   S_plus = 6 + (epsilon - epsilon) = 6
+#   S_minus = 6 - (epsilon + epsilon) = 6 - 2epsilon
+#   M = 6 - epsilon
+# ============================================================
+
+
+PHI = 0.618033988749895
+EPSILON = 1.0 / 137.0
+
+SIX = 6.0
+
+# Aeusserer Spiralradius.
+R_OUTER = PHI
+
+# Innerer Turn-Radius.
+# Nicht 0, sondern epsilon.
+# Dadurch entsteht der Turn nach innen, ohne Kollaps.
+R_INNER = EPSILON
+
+# Pendelgeschwindigkeit.
+# PHI/5 bindet die Bewegung an die bestehende 8888first-Skala.
+PHASE_RATE = PHI / 5.0
+
+# Wie stark die Live-Bahnen ihren relationalen Zielbahnen folgen.
+# Nicht 1.0, damit die Mitte wirklich emergent konvergiert,
+# statt hart gesetzt zu werden.
+TRACK_RATE = PHI / 8.0
+
+
+def clamp01(x: float) -> float:
+    return max(0.0, min(1.0, float(x)))
+
+
+def lerp(a: float, b: float, t: float) -> float:
+    t = clamp01(t)
+    return (1.0 - t) * a + t * b
+
+
+@dataclass
+class EmergentEpsilonDoubleSpiral:
+    """
+    Gegenlaeufige Epsilon-Bifurkations-Doppelspirale.
+
+    Der Code setzt die Mitte NICHT direkt.
+
+    Stattdessen existieren zwei Live-Bahnen:
+
+        lower_live
+        upper_live
+
+    Beide werden relational zur 6 gezogen:
+
+        lower_target = 6 - (R + epsilon)
+        upper_target = 6 + (R - epsilon)
+
+    Die Mitte ist nur abgeleitet:
+
+        midpoint = (lower_live + upper_live) / 2
+
+    Wenn die Relation stabil wird, emergiert:
+
+        midpoint -> 6 - epsilon
+
+    Eine Bahn darf 6 erreichen.
+    Am inneren Turn erreicht upper_target exakt 6.
+    """
+
+    phase: float = 0.0
+
+    # Start bewusst nicht perfekt, damit man sieht:
+    # Die Mitte wird nicht gesetzt, sondern entsteht.
+    lower_live: float = SIX - PHI
+    upper_live: float = SIX + PHI
+
+    iteration: int = 0
+
+    def dao_radius(self) -> float:
+        """
+        Erzeugt den atmenden Radius.
+
+        phase = 0.0:
+            R = PHI  -> aeussere Grenze
+
+        phase = 0.5:
+            R = EPSILON -> innerer Turn
+
+        phase = 1.0:
+            R = PHI  -> Rueckkehr zur aeusseren Grenze
+
+        Das ist keine X-Inversion nach aussen.
+        Der Radius geht nie ueber PHI hinaus,
+        sondern wendet innen und kehrt zur PHI-Grenze zurueck.
+        """
+
+        inward = 0.5 - 0.5 * math.cos(2.0 * math.pi * self.phase)
+        return R_OUTER - (R_OUTER - R_INNER) * inward
+
+    def relational_targets(self, radius: float) -> Dict[str, float]:
+        """
+        Zielrelationen zur 6.
+
+        Wichtig:
+        Die Ziele sind nicht symmetrisch um 6.
+
+        Untere Bahn:
+            Abstand zu 6 = R + epsilon
+
+        Obere Bahn:
+            Abstand zu 6 = R - epsilon
+
+        Dadurch liegt die gemeinsame Mitte unter 6.
+        """
+
+        lower_target = SIX - (radius + EPSILON)
+        upper_target = SIX + (radius - EPSILON)
+
+        return {
+            "lower_target": lower_target,
+            "upper_target": upper_target,
+            "target_midpoint": (lower_target + upper_target) / 2.0,
+        }
+
+    def step(
+        self,
+        track_rate: float = TRACK_RATE,
+        phase_rate: float = PHASE_RATE,
+    ) -> Dict[str, Any]:
+        """
+        Ein emergenter Schritt.
+
+        Es gibt keine harte Korrektur wie:
+            midpoint = 6 - epsilon
+
+        Stattdessen:
+            lower_live folgt lower_target
+            upper_live folgt upper_target
+
+        Die Mitte entsteht als Folge dieser Relation.
+        """
+
+        radius = self.dao_radius()
+        targets = self.relational_targets(radius)
+
+        lower_before = self.lower_live
+        upper_before = self.upper_live
+
+        self.lower_live = lerp(
+            self.lower_live,
+            targets["lower_target"],
+            track_rate,
+        )
+
+        self.upper_live = lerp(
+            self.upper_live,
+            targets["upper_target"],
+            track_rate,
+        )
+
+        midpoint = (self.lower_live + self.upper_live) / 2.0
+        center_limit = SIX - EPSILON
+        center_error = midpoint - center_limit
+
+        # Abstaende zur 6.
+        lower_distance_to_6 = SIX - self.lower_live
+        upper_distance_to_6 = self.upper_live - SIX
+
+        # Zielabstaende zur 6.
+        lower_target_distance = radius + EPSILON
+        upper_target_distance = radius - EPSILON
+
+        # Richtungswechsel rein aus der Radiusdynamik.
+        # Keine harte Aussen-Inversion.
+        radial_velocity = -math.sin(2.0 * math.pi * self.phase)
+
+        if abs(radial_velocity) < 1e-9:
+            if abs(radius - R_INNER) < 1e-9:
+                direction = "innerer_turn_obere_bahn_bei_6"
+            elif abs(radius - R_OUTER) < 1e-9:
+                direction = "aeusserer_turn_phi_grenze"
+            else:
+                direction = "wendepunkt"
+        elif radial_velocity < 0:
+            direction = "nach_innen"
+        else:
+            direction = "rueckpendel_zur_phi_grenze"
+
+        # 3D-Doppelhelix-Bild:
+        # Nicht fuer die Rechnung noetig, aber visuell:
+        # Beide Bahnen liegen gegenphasig auf einer Helix.
+        angle = 2.0 * math.pi * self.phase
+        helix_radius_visual = radius
+
+        upper_xyz = (
+            helix_radius_visual * math.cos(angle),
+            helix_radius_visual * math.sin(angle),
+            self.upper_live,
+        )
+
+        lower_xyz = (
+            helix_radius_visual * math.cos(angle + math.pi),
+            helix_radius_visual * math.sin(angle + math.pi),
+            self.lower_live,
+        )
+
+        state = {
+            "iteration": self.iteration,
+            "phase": self.phase,
+            "epsilon": EPSILON,
+            "phi": PHI,
+            "radius": radius,
+            "radius_inner": R_INNER,
+            "radius_outer": R_OUTER,
+
+            "lower_live": self.lower_live,
+            "upper_live": self.upper_live,
+            "midpoint": midpoint,
+            "center_limit": center_limit,
+            "center_error": center_error,
+
+            "lower_target": targets["lower_target"],
+            "upper_target": targets["upper_target"],
+            "target_midpoint": targets["target_midpoint"],
+
+            "lower_distance_to_6": lower_distance_to_6,
+            "upper_distance_to_6": upper_distance_to_6,
+            "lower_target_distance": lower_target_distance,
+            "upper_target_distance": upper_target_distance,
+
+            "upper_hits_6_live": abs(self.upper_live - SIX) < 1e-9,
+            "upper_hits_6_target": abs(targets["upper_target"] - SIX) < 1e-9,
+
+            "distance_between_live_spirals": self.upper_live - self.lower_live,
+            "distance_between_target_spirals": (
+                targets["upper_target"] - targets["lower_target"]
+            ),
+
+            "direction": direction,
+
+            "upper_xyz": upper_xyz,
+            "lower_xyz": lower_xyz,
+
+            "emergence_status": (
+                "mitte_oberhalb_limit_noch_nicht_eingeschwungen"
+                if center_error > 1e-6
+                else "mitte_unter_oder_auf_6_minus_epsilon"
+            ),
+
+            "live_delta": {
+                "lower_step": self.lower_live - lower_before,
+                "upper_step": self.upper_live - upper_before,
+            },
+        }
+
+        # Phase erst nach der Berechnung fortschreiben.
+        self.phase = (self.phase + phase_rate) % 1.0
+        self.iteration += 1
+
+        return state
+
+    def exact_geometry_at_phase(self, phase: float) -> Dict[str, float]:
+        """
+        Nur zum Pruefen der Idealgeometrie.
+        Das ist keine Live-Korrektur.
+        """
+
+        old_phase = self.phase
+        self.phase = phase % 1.0
+
+        radius = self.dao_radius()
+        targets = self.relational_targets(radius)
+
+        self.phase = old_phase
+
+        return {
+            "phase": phase % 1.0,
+            "radius": radius,
+            "lower_ideal": targets["lower_target"],
+            "upper_ideal": targets["upper_target"],
+            "midpoint_ideal": targets["target_midpoint"],
+            "upper_hits_6": abs(targets["upper_target"] - SIX) < 1e-12,
+            "lower_distance_to_6": SIX - targets["lower_target"],
+            "upper_distance_to_6": targets["upper_target"] - SIX,
+        }
+
+    def run(self, steps: int = 200) -> List[Dict[str, Any]]:
+        return [self.step() for _ in range(steps)]
+
+    def snapshot(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+if __name__ == "__main__":
+    dao = EmergentEpsilonDoubleSpiral()
+
+    print("EXAKTE GEOMETRIE — AUSSEN")
+    outer = dao.exact_geometry_at_phase(0.0)
+    print(f"R:      {outer['radius']:.15f}")
+    print(f"lower:  {outer['lower_ideal']:.15f}")
+    print(f"upper:  {outer['upper_ideal']:.15f}")
+    print(f"middle: {outer['midpoint_ideal']:.15f}")
+
+    print("\nEXAKTE GEOMETRIE — INNERER TURN")
+    inner = dao.exact_geometry_at_phase(0.5)
+    print(f"R:      {inner['radius']:.15f}")
+    print(f"lower:  {inner['lower_ideal']:.15f}")
+    print(f"upper:  {inner['upper_ideal']:.15f}")
+    print(f"middle: {inner['midpoint_ideal']:.15f}")
+    print(f"upper hits 6: {inner['upper_hits_6']}")
+
+    print("\nEMERGENTER LAUF")
+    trace = dao.run(steps=80)
+
+    for s in trace[::10]:
+        print(
+            f"{s['iteration']:03d} | "
+            f"phase={s['phase']:.4f} | "
+            f"R={s['radius']:.6f} | "
+            f"L={s['lower_live']:.6f} | "
+            f"U={s['upper_live']:.6f} | "
+            f"M={s['midpoint']:.6f} | "
+            f"err={s['center_error']:+.6f} | "
+            f"{s['direction']} | "
+            f"{s['emergence_status']}"
+        )
+
+    last = trace[-1]
+    print("\nLETZTER ZUSTAND")
+    print(f"lower_live: {last['lower_live']:.15f}")
+    print(f"upper_live: {last['upper_live']:.15f}")
+    print(f"midpoint:   {last['midpoint']:.15f}")
+    print(f"limit:      {last['center_limit']:.15f}")
+    print(f"error:      {last['center_error']:+.15f}")
